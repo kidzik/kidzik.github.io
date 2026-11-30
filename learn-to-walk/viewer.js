@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { compressedBuffer } from './simulation.js?v=10';
+import { compressedBuffer } from './simulation.js?v=11';
 import { BALL_RADIUS } from './ball.js?v=5';
 
 const byId = id => document.getElementById(id);
@@ -97,6 +97,49 @@ function activationColor(value) {
   return [1, 2, 3].map(channel => a[channel]+fraction*(b[channel]-a[channel]));
 }
 
+function createGroundArrow() {
+  const segments = 20;
+  const vertices = new THREE.Float32BufferAttribute(new Float32Array((2*(segments+1)+3)*3), 3);
+  vertices.setUsage(THREE.DynamicDrawUsage);
+  const indices = [];
+  for (let i = 0; i < segments*2; i += 2) {
+    indices.push(i, i+1, i+2, i+1, i+3, i+2);
+  }
+  const head = 2*(segments+1);
+  indices.push(head, head+1, head+2);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', vertices);
+  geometry.setIndex(indices);
+  const arrow = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    color: 0xa7eed2, side: THREE.DoubleSide, transparent: true, opacity: .84, depthWrite: false,
+  }));
+  arrow.frustumCulled = false;
+  arrow.visible = false;
+  function update(heading, speed, turn) {
+    // Draw a constant-command preview starting a little ahead of the feet.
+    const rate = turn*Math.PI/180;
+    const cosine = Math.cos(heading), sine = Math.sin(heading);
+    function point(index, time, width) {
+      const angle = rate*time;
+      const forward = rate ? Math.sin(angle)*speed/rate : speed*time;
+      const lateral = rate ? 2*Math.sin(angle/2)**2*speed/rate : 0;
+      const x = forward-width*Math.sin(angle), y = lateral+width*Math.cos(angle);
+      vertices.setXYZ(index, x*cosine-y*sine, x*sine+y*cosine, .004);
+    }
+    for (let i = 0; i <= segments; i++) {
+      const time = .32 + .72*i/segments;
+      const width = .022 + .022*i/segments;
+      point(2*i, time, width);
+      point(2*i+1, time, -width);
+    }
+    point(head, 1.04, .13);
+    point(head+1, 1.04, -.13);
+    point(head+2, 1.28, 0);
+    vertices.needsUpdate = true;
+  }
+  return { arrow, update };
+}
+
 async function createViewer() {
   const [anatomy, bytes] = await Promise.all([
     fetch(new URL('anatomy.json', import.meta.url)).then(response => {
@@ -133,8 +176,9 @@ async function createViewer() {
   }
 
   function updateFollow(yaw) {
-    const facing = heading + yaw - initialYaw;
-    followPosition.set(-3.75*Math.cos(facing), -3.75*Math.sin(facing), 1.77);
+    // Offset the follow camera so the floor guide stays visible alongside the walker.
+    const angle = heading + yaw - initialYaw + Math.PI/7;
+    followPosition.set(-3.75*Math.cos(angle), -3.75*Math.sin(angle), 1.77);
     camera.position.lerp(followPosition, .24);
     controls.target.lerp(followPosition.set(0, 0, .84), .24);
   }
@@ -166,6 +210,11 @@ async function createViewer() {
   grid.rotation.x = Math.PI/2;
   grid.position.z = -.014;
   scene.add(grid);
+  const guide = createGroundArrow();
+  const guideToggle = byId('path-guide');
+  const guideCommand = { pace: 0, turn: 0 };
+  let guideAvailable = false;
+  scene.add(guide.arrow);
 
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(BALL_RADIUS, 24, 16),
@@ -202,6 +251,7 @@ async function createViewer() {
   const previousRotation = new THREE.Quaternion();
   const nextRotation = new THREE.Quaternion();
   let dirty = true;
+  guideToggle.addEventListener('change', () => { dirty = true; });
 
   function updatePalette() {
     for (const [i, surface] of anatomy.surfaces.entries()) {
@@ -267,6 +317,11 @@ async function createViewer() {
       }
       grid.position.x = -(current.x % .5);
       grid.position.y = -(current.y % .5);
+      guide.arrow.visible = guideAvailable && guideToggle.checked && !current.done && Number.isFinite(current.commandYaw);
+      if (guide.arrow.visible) {
+        const yaw = previous.commandYaw ?? current.commandYaw;
+        guide.update(heading + THREE.MathUtils.lerp(yaw, current.commandYaw, amount), guideCommand.pace, guideCommand.turn);
+      }
       if (follow && Number.isFinite(initialYaw)) {
         const deltaYaw = current.yaw-previous.yaw;
         const angle = previous.yaw+amount*Math.atan2(Math.sin(deltaYaw), Math.cos(deltaYaw));
@@ -281,7 +336,13 @@ async function createViewer() {
     requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
-  return { setSnapshot, enableFollow(value) {
+  return { setSnapshot, setGuide(values) {
+    Object.assign(guideCommand, values);
+    dirty = true;
+  }, setGuideAvailable(value) {
+    guideAvailable = value;
+    dirty = true;
+  }, enableFollow(value) {
     heading = value;
     followButton.hidden = false;
     setFollow(true);
@@ -335,39 +396,53 @@ function connectFullscreen() {
 function connectSteering(send) {
   const viewer = byId('walking-viewer');
   const row = byId('steering-control');
-  const label = byId('steering-direction');
   const buttons = [...row.querySelectorAll('[data-steer]')];
   const directions = { ArrowLeft: 1, KeyA: 1, ArrowRight: -1, KeyD: -1 };
   const inputs = new Map();
   let maximum = 0;
   let enabled = false;
   let last = 0;
+  let shift = false;
 
   function update() {
-    const active = [...inputs.values()];
-    const left = active.includes(1), right = active.includes(-1);
-    const direction = Number(left)-Number(right);
-    if (direction === last) return;
-    last = direction;
-    send(direction*maximum);
-    label.textContent = direction > 0 ? 'Left' : direction < 0 ? 'Right' : 'Straight';
-    for (const button of buttons) button.classList.toggle('steering-active', Number(button.dataset.steer) === direction);
+    let left = 0, right = 0;
+    for (const [key, input] of inputs) {
+      const strength = shift && Object.hasOwn(directions, key) ? 2*input : input;
+      left = Math.max(left, strength);
+      right = Math.max(right, -strength);
+    }
+    const turn = left === right ? 0 : left > right ? left : -right;
+    if (turn === last) return;
+    last = turn;
+    send(Math.sign(turn)*rateFor(Math.abs(turn)));
+    for (const button of buttons) button.classList.toggle('steering-active', Number(button.dataset.steer) === turn);
+  }
+
+  function rateFor(strength) {
+    return strength === 2 ? maximum : strength === 1 ? maximum/3 : 0;
   }
 
   function clear() {
     inputs.clear();
+    shift = false;
     update();
   }
 
   viewer.addEventListener('keydown', event => {
     if (!enabled || event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, textarea, [contenteditable]')) return;
     const direction = directions[event.code];
-    if (!direction) return;
-    event.preventDefault();
-    inputs.set(event.code, direction);
+    if (!direction && event.key !== 'Shift') return;
+    shift = event.shiftKey;
+    if (direction) {
+      event.preventDefault();
+      inputs.set(event.code, direction);
+    }
     update();
   });
-  window.addEventListener('keyup', event => { if (inputs.delete(event.code)) update(); });
+  window.addEventListener('keyup', event => {
+    if (event.key === 'Shift') shift = event.shiftKey;
+    if (inputs.delete(event.code) || event.key === 'Shift') update();
+  });
   window.addEventListener('blur', clear);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
   viewer.addEventListener('focusout', event => { if (!viewer.contains(event.relatedTarget)) clear(); });
@@ -395,14 +470,20 @@ function connectSteering(send) {
       });
     }
   }
-  return { clear, setMaximum(value) { maximum = value; row.hidden = !maximum; }, enable(value) {
+  return { clear, setMaximum(value) {
+    maximum = value;
+    row.hidden = !maximum;
+    for (const button of buttons) {
+      button.title = `${button.getAttribute('aria-label')} · ${Number(rateFor(Math.abs(Number(button.dataset.steer))).toFixed(1))}°/s`;
+    }
+  }, enable(value) {
     enabled = value && maximum > 0;
     for (const button of buttons) button.disabled = !enabled;
     if (!enabled) clear();
   } };
 }
 
-function connect({ setSnapshot, enableFollow }) {
+function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
   const start = byId('start');
   const pause = byId('pause');
   const reset = byId('reset-walk');
@@ -412,10 +493,15 @@ function connect({ setSnapshot, enableFollow }) {
   const speedControl = byId('speed-control');
   const targetSpeed = byId('target-speed');
   const speedValue = byId('target-speed-value');
+  const commandHud = byId('command-hud');
+  const commandPace = byId('command-pace');
+  const commandTurn = byId('command-turn');
   const paceButtons = [...speedControl.querySelectorAll('[data-pace]')];
   function showTarget(value) {
     const text = `${Number(value).toFixed(2)} m/s`;
     speedValue.textContent = text;
+    commandPace.textContent = text;
+    setGuide({ pace: Number(value) });
     targetSpeed.setAttribute('aria-valuetext', text);
   }
   const startNote = byId('start-note');
@@ -435,7 +521,11 @@ function connect({ setSnapshot, enableFollow }) {
   let checkpoint;
   let backend;
   let lastStatus = 0;
-  const steering = connectSteering(value => worker?.postMessage({ type: 'target-turn', value }));
+  const steering = connectSteering(value => {
+    worker?.postMessage({ type: 'target-turn', value });
+    setGuide({ turn: value });
+    commandTurn.textContent = value ? `${value > 0 ? 'Left' : 'Right'} ${Number(Math.abs(value).toFixed(1))}°/s` : 'Straight';
+  });
 
   function fail(message) {
     status.textContent = 'Simulation unavailable';
@@ -444,6 +534,9 @@ function connect({ setSnapshot, enableFollow }) {
     targetSpeed.disabled = true;
     speedControl.hidden = true;
     steering.enable(false);
+    steering.setMaximum(0);
+    commandHud.hidden = true;
+    setGuideAvailable(false);
     worker?.terminate();
     worker = undefined;
     start.disabled = false;
@@ -464,7 +557,7 @@ function connect({ setSnapshot, enableFollow }) {
     phase('Preparing the download…');
     note.textContent = '';
     try {
-      worker = new Worker(new URL('physics-worker.js?v=11', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('physics-worker.js?v=12', import.meta.url), { type: 'module' });
     } catch (error) {
       fail(error.message);
       return;
@@ -495,6 +588,8 @@ function connect({ setSnapshot, enableFollow }) {
         byId('start-panel').hidden = true;
         for (const button of controls) button.disabled = false;
         steering.setMaximum(data.turn?.maximum ?? 0);
+        commandHud.hidden = !data.turn;
+        setGuideAvailable(!!data.turn);
         if (data.turn) {
           enableFollow(data.turn.heading);
           steering.enable(true);

@@ -411,6 +411,6 @@ export class WalkingSimulation {
     const seconds = this.frame * manifest.dt;
     const distance = Math.hypot(x-this.start[0], y-this.start[1]);
     return { bones, groups, x, y, seconds, distance, done: this.done, ball: this.ball?.snapshot(x, y) ?? null,
-      yaw: yawOf(data.qpos), pathLength: this.pathLength };
+      yaw: yawOf(data.qpos), commandYaw: this.speedCommand?.turn?.yaw, pathLength: this.pathLength };
   }
 }
