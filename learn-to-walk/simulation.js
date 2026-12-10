@@ -1,5 +1,5 @@
 import { addBallBody, BallThrows } from './ball.js?v=5';
-import { TurnReference, yawOf } from './turn-reference.js?v=1';
+import { TurnReference, yawOf } from './turn-reference.js?v=2';
 
 // Browser implementation of the checkpoint's observation and control contract.
 export async function compressedBuffer(response) {
@@ -108,6 +108,37 @@ function cross(a, b) {
   return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 }
 
+function orthogonalize(matrices) {
+  for (let i = 0; i < matrices.length; i += 9) {
+    const x = normalize([matrices[i], matrices[i+3], matrices[i+6]]);
+    const z = normalize(cross(x, [matrices[i+1], matrices[i+4], matrices[i+7]]));
+    const y = cross(z, x);
+    for (let axis = 0; axis < 3; axis++) matrices.set([x[axis], y[axis], z[axis]], i+3*axis);
+  }
+}
+
+function cadence(speed, { walkingFloor, strideExponent }, round = Number) {
+  const floor = round(walkingFloor);
+  const ratio = round(Math.min(speed/floor, 1));
+  return speed < floor ? round(floor*round(ratio**round(1-strideExponent))) : speed;
+}
+
+function gaitTravel(speed, target, endSpeed, seconds, acceleration, lowSpeed, round = Number) {
+  const { walkingFloor: floor, strideExponent } = lowSpeed;
+  const power = round(2-strideExponent), floorSquared = round(floor**2);
+  const integral = value => {
+    const ratio = round(Math.min(value/round(floor), 1));
+    const belowFloor = round(round(floorSquared*round(ratio**power))/power);
+    const aboveFloor = .5*Math.max(round(round(value**2)-floorSquared), 0);
+    return round(belowFloor + aboveFloor);
+  };
+  const ramp = Math.min(round(seconds), round(Math.abs(round(target-speed))/round(acceleration)));
+  const rampDistance = Math.min(speed, endSpeed) >= round(floor) ? round(round(speed+endSpeed)*.5*ramp)
+    : round(Math.abs(round(integral(endSpeed)-integral(speed)))/round(acceleration));
+  const settled = round(cadence(target, lowSpeed, round)*round(round(seconds)-ramp));
+  return round(rampDistance + settled);
+}
+
 class SpeedCommand {
   constructor(manifest, references) {
     const { speedCommand, dt, dimensions, referenceLoop, referenceStride, observation } = manifest;
@@ -119,20 +150,32 @@ class SpeedCommand {
     let offset = 0;
     const fields = { qpos: dimensions.nq, qvel: dimensions.nv, subtree_com: 3*sites.length,
       site_xpos: 3*sites.length, site_xmat: 9*sites.length, cvel: 6*sites.length };
-    this.sample = Object.fromEntries(Object.entries(fields).map(([field, size]) => {
-      const values = this.row.subarray(offset, offset+size);
+    const entries = Object.entries(fields);
+    const splitRow = row => Object.fromEntries(entries.map(([field, size]) => {
+      const values = row.subarray(offset, offset+size);
       offset += size;
       return [field, values];
     }));
+    this.sample = splitRow(this.row);
     if (offset !== referenceStride) throw new Error('Speed reference shape mismatch.');
+    if (speedCommand.lowSpeed) {
+      const { stance, floorOffsets } = speedCommand.lowSpeed;
+      if (stance.length !== referenceStride || floorOffsets.some(row => row.length !== this.referenceFrames)) {
+        throw new Error('Low-speed reference shape mismatch.');
+      }
+      offset = 0;
+      this.stance = splitRow(Float64Array.from(stance));
+    }
     this.natural = Math.fround(speedCommand.natural);
     this.target = this.natural;
-    this.turn = manifest.turnCommand && new TurnReference(manifest.turnCommand, speedPreview);
+    this.turn = manifest.turnCommand && new TurnReference(manifest.turnCommand, speedPreview,
+      speedCommand.lowSpeed?.stanceBlendSpeed);
     this.reset();
   }
 
   reset() {
     this.phase = 0;
+    this.gaitPhase = 0;
     this.speed = this.natural;
     this.retimed = false;
     this.turn?.reset();
@@ -148,13 +191,22 @@ class SpeedCommand {
     const round = Math.fround;
     const [speed, distance] = speedPreview(this.speed, this.target, this.dt, this.config.acceleration, round);
     const travelledFrames = round(distance/round(this.config.natural*this.dt));
-    const old = this.turn && this.rootXY(this.phase);
+    const previousPhase = this.phase;
+    const old = this.turn && this.rootXY(previousPhase);
     this.retimed ||= this.target !== this.natural;
     this.phase = this.retimed ? round(this.phase + travelledFrames) : frame;
+    const lowSpeed = this.config.lowSpeed;
+    if (!lowSpeed || !this.retimed || (this.gaitPhase === previousPhase
+        && Math.min(this.speed, speed) >= lowSpeed.walkingFloor)) {
+      this.gaitPhase = this.phase;
+    } else {
+      const travel = gaitTravel(this.speed, this.target, speed, this.dt, this.config.acceleration, lowSpeed, round);
+      this.gaitPhase = round(this.gaitPhase + round(travel/round(this.config.natural*this.dt)));
+    }
     this.speed = speed;
     if (old) {
       const next = this.rootXY(this.phase);
-      this.turn.advance(this.dt, [next[0]-old[0], next[1]-old[1]]);
+      this.turn.advance(this.dt, [next[0]-old[0], next[1]-old[1]], speed);
     }
   }
 
@@ -186,12 +238,7 @@ class SpeedCommand {
         for (let i = 3; i < 7; i++) qpos[i] = source[a+i]-fraction*(source[b+i]+source[a+i]);
       }
       qpos.set(normalize(qpos.subarray(3, 7)), 3);
-      for (let i = 0; i < matrices.length; i += 9) {
-        const x = normalize([matrices[i], matrices[i+3], matrices[i+6]]);
-        const z = normalize(cross(x, [matrices[i+1], matrices[i+4], matrices[i+7]]));
-        const y = cross(z, x);
-        for (let axis = 0; axis < 3; axis++) matrices.set([x[axis], y[axis], z[axis]], i+3*axis);
-      }
+      orthogonalize(matrices);
     }
     // The pose repeats each stride. The path continues through the scene.
     for (let i = 0; i < 2; i++) {
@@ -206,6 +253,61 @@ class SpeedCommand {
     }
     for (let i = 0; i < qvel.length; i++) qvel[i] *= rate;
     for (let i = 0; i < cvel.length; i++) cvel[i] *= rate;
+    return this.sample;
+  }
+
+  readGait(pathPhase, gaitPhase, speed) {
+    const lowSpeed = this.config.lowSpeed;
+    if (!lowSpeed || (speed >= lowSpeed.walkingFloor && gaitPhase === pathPhase)) {
+      return this.readReference(pathPhase, Math.fround(speed/this.natural));
+    }
+    const path = this.readReference(pathPhase, Math.fround(speed/this.natural));
+    const [x, y] = path.qpos;
+    const [vx, vy] = path.qvel;
+    const frequency = cadence(speed, lowSpeed);
+    this.readReference(gaitPhase, Math.fround(frequency/this.natural));
+    const { qpos, qvel, site_xpos: sites, subtree_com: com, site_xmat: matrices, cvel } = this.sample;
+    const stance = this.stance;
+    const stride = Math.fround(Math.min(speed/lowSpeed.walkingFloor, 1)**lowSpeed.strideExponent);
+    const blend = (walk, stand) => walk + (1-stride)*(stand-walk);
+    const dx = x-qpos[0], dy = y-qpos[1];
+    const dvx = vx-qvel[0], dvy = vy-qvel[1];
+    const [loopStart, loopEnd] = this.referenceLoop;
+    const frame = Math.floor(gaitPhase);
+    const index = frame < loopEnd ? frame : loopStart + (frame-loopEnd)%(loopEnd-loopStart);
+    const offsets = lowSpeed.floorOffsets;
+    const row = stride*(offsets.length-1), low = Math.floor(row), high = Math.min(low+1, offsets.length-1);
+    const heightAt = i => offsets[low][i]+(row-low)*(offsets[high][i]-offsets[low][i]);
+    const heightDelta = heightAt(index+1)-heightAt(index);
+    const height = Math.fround(heightAt(index)+(gaitPhase-frame)*heightDelta);
+    const vertical = Math.fround(heightDelta*frequency/(this.natural*this.dt));
+    const dot = qpos.subarray(3, 7).reduce((sum, value, i) => sum+value*stance.qpos[i+3], 0);
+    for (let i = 2; i < qpos.length; i++) {
+      const sign = dot < 0 && i >= 3 && i < 7 ? -1 : 1;
+      qpos[i] = blend(qpos[i], sign*stance.qpos[i]);
+    }
+    if (stride < 1) qpos.set(normalize(qpos.subarray(3, 7)), 3);
+    qpos.set([x, y, qpos[2]+height]);
+    for (let i = 2; i < qvel.length; i++) qvel[i] *= stride;
+    qvel.set([vx, vy, qvel[2]+vertical]);
+    for (let i = 0; i < sites.length; i += 3) {
+      sites.set([blend(sites[i]+dx, stance.site_xpos[i]+x-stance.qpos[0]),
+        blend(sites[i+1]+dy, stance.site_xpos[i+1]+y-stance.qpos[1]),
+        blend(sites[i+2], stance.site_xpos[i+2])+height], i);
+      com.set([blend(com[i]+dx, stance.subtree_com[i]+x-stance.qpos[0]),
+        blend(com[i+1]+dy, stance.subtree_com[i+1]+y-stance.qpos[1]),
+        blend(com[i+2], stance.subtree_com[i+2])+height], i);
+    }
+    for (let i = 0; i < cvel.length; i += 6) {
+      for (let j = 0; j < 3; j++) cvel[i+j] *= stride;
+      cvel[i+3] = blend(cvel[i+3]+dvx, vx);
+      cvel[i+4] = blend(cvel[i+4]+dvy, vy);
+      cvel[i+5] = stride*cvel[i+5]+vertical;
+    }
+    if (stride < 1) {
+      for (let i = 0; i < matrices.length; i++) matrices[i] = blend(matrices[i], stance.site_xmat[i]);
+      orthogonalize(matrices);
+    }
     return this.sample;
   }
 
@@ -224,10 +326,14 @@ class SpeedCommand {
     for (let i = 0; i < lookahead; i++) {
       const ahead = i*stride*this.dt;
       const [rate, distance] = speedPreview(speed, target, ahead, acceleration);
-      const future = !this.retimed && target === natural
+      const original = !this.retimed && target === natural;
+      const future = original
         ? frame + i*stride : phase + distance/(config.natural*this.dt);
-      const reference = this.readReference(future, Math.fround(rate/natural));
-      this.turn?.apply(reference, xy, ahead);
+      const lowSpeed = config.lowSpeed;
+      const gait = !lowSpeed || original || (this.gaitPhase === phase && Math.min(speed, rate) >= lowSpeed.walkingFloor)
+        ? future : this.gaitPhase + gaitTravel(speed, target, rate, ahead, acceleration, lowSpeed)/(config.natural*this.dt);
+      const reference = this.readGait(future, gait, rate);
+      this.turn?.apply(reference, xy, ahead, rate);
       if (i === 0) {
         this.writePath(state, reference, output, motionPhase+1);
         this.turn?.write(state, reference, output, motionPhase+6);
@@ -249,9 +355,12 @@ class SpeedCommand {
     const dy = state.qpos[1]-reference.qpos[1]+this.references[1];
     const vx = state.qvel[0]-reference.qvel[0];
     const vy = state.qvel[1]-reference.qvel[1];
+    const floor = this.config.lowSpeed?.walkingFloor;
+    const speedFeature = floor ? (floor-this.natural)/.07 + (this.target-floor)/(this.target < floor ? .20 : .07)
+      : (this.target-this.natural)/.07;
     const features = [(cosine*dx+sine*dy)/.20, (cosine*vx+sine*vy)/.25,
-      (this.target-this.natural)/.07, (sine*dx-cosine*dy)/.20, (sine*vx-cosine*vy)/.25];
-    features.forEach((value, i) => { output[offset+i] = Math.max(-4, Math.min(4, value)); });
+      speedFeature, (sine*dx-cosine*dy)/.20, (sine*vx-cosine*vy)/.25];
+    features.forEach((value, i) => { output[offset+i] = Math.max(floor && i === 2 ? -10 : -4, Math.min(4, value)); });
   }
 }
 

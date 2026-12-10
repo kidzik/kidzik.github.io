@@ -9,9 +9,9 @@
   <link rel="canonical" href="https://kidzinski.com/learn-to-walk/">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../css/site.css?v=2">
-  <link rel="stylesheet" href="./motion-lab.css?v=13">
+  <link rel="stylesheet" href="./motion-lab.css?v=14">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
-  <script type="module" src="./viewer.js?v=13"></script>
+  <script type="module" src="./viewer.js?v=14"></script>
   <script type="module" src="./motion-lab.js?v=5"></script>
 </head>
 <body>
@@ -38,7 +38,7 @@
 
     <section id="live" aria-label="Live walking simulation">
       <div class="viewer" id="walking-viewer">
-        <div class="stage" id="stage" tabindex="0" aria-label="Walking simulator" data-policy="./models/5405552640/" data-preview-pose="./media/431841280/preview-pose.json" style="--live-poster: url('./media/431841280/live-poster.webp')">
+        <div class="stage" id="stage" tabindex="0" aria-label="Walking simulator" data-policy="./models/6392442880/" data-preview-pose="./media/431841280/preview-pose.json" style="--live-poster: url('./media/431841280/live-poster.webp')">
           <div class="stage-label" id="run-status" role="status">Loading anatomy…</div>
           <div class="ball-status" id="ball-status" role="status" hidden>Ball in play</div>
           <div class="command-hud" id="command-hud" aria-hidden="true" hidden>
@@ -52,11 +52,30 @@
               <small id="download-details"></small>
             </div>
           </div>
-          <div class="stage-controls">
-            <button id="pause" disabled>Pause</button>
-            <button id="reset-walk" disabled>Reset walk</button>
-            <button id="push" class="push" disabled>Push sideways</button>
+        </div>
+        <div class="drive-controls" id="drive-controls" role="group" aria-label="Walking controls" hidden>
+          <div class="drive-movement">
+            <div class="drive-pad" id="steering-control" role="group" aria-label="Speed and steering">
+              <button type="button" data-pace="1" aria-label="Walk faster" aria-keyshortcuts="ArrowUp W" disabled><span aria-hidden="true">↑</span> Faster</button>
+              <button type="button" data-steer="1" aria-label="Turn left, hold to keep turning" aria-keyshortcuts="ArrowLeft A" disabled><span aria-hidden="true">←</span> Left</button>
+              <button type="button" data-pace="-1" aria-label="Walk slower" aria-keyshortcuts="ArrowDown S" disabled><span aria-hidden="true">↓</span> Slower</button>
+              <button type="button" data-steer="-1" aria-label="Turn right, hold to keep turning" aria-keyshortcuts="ArrowRight D" disabled><span aria-hidden="true">→</span> Right</button>
+            </div>
+            <button type="button" id="sharp-turn" aria-pressed="false" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" title="Toggle sharp turns or hold Shift while steering" disabled>Sharp turns</button>
           </div>
+          <div class="drive-tools">
+            <div class="drive-actions">
+              <button type="button" id="throw-ball" title="Throw one ball (B)" aria-keyshortcuts="B" disabled>Throw ball</button>
+              <button type="button" id="pause" title="Pause or resume (Space)" aria-keyshortcuts="Space" disabled>Pause</button>
+              <button type="button" id="reset-walk" title="Reset walk (R)" aria-keyshortcuts="R" disabled>Reset walk</button>
+            </div>
+            <div class="speed-control" id="speed-control" hidden>
+              <label for="target-speed">Target speed</label>
+              <input type="range" id="target-speed" step="0.01" disabled>
+              <output id="target-speed-value" for="target-speed"></output>
+            </div>
+          </div>
+          <p class="drive-hint">Hold Left or Right to steer. <span class="drive-shortcuts">Use arrows or WASD, hold <kbd>Shift</kbd> for sharper turns, or press <kbd>B</kbd> to throw.</span></p>
         </div>
         <div class="toolbar">
           <div class="view-controls" role="group" aria-label="Camera angles">
@@ -66,27 +85,11 @@
           <div class="display-controls">
             <label><input type="checkbox" id="muscles" checked> Muscles</label>
             <label><input type="checkbox" id="activation" checked> Activation</label>
-            <button id="throw-ball" type="button" title="Throw one ball (B)" disabled>Throw ball</button>
+            <button id="push" type="button" disabled>Push sideways</button>
             <label><input type="checkbox" id="ball-throws" autocomplete="off"> Auto-throw</label>
+            <label id="guide-toggle" hidden><input type="checkbox" id="path-guide" checked> Ground arrow</label>
           </div>
           <button type="button" id="full-screen" aria-controls="walking-viewer" hidden>Full screen</button>
-        </div>
-        <div class="steering-control" id="steering-control" role="group" aria-label="Steering" aria-describedby="steering-hint" hidden>
-          <div class="steering-buttons">
-            <button type="button" data-steer="2" aria-label="Sharp left" disabled><span aria-hidden="true">«</span> Sharp</button>
-            <button type="button" data-steer="1" aria-label="Gentle left" disabled><span aria-hidden="true">‹</span> Left</button>
-            <button type="button" data-steer="-1" aria-label="Gentle right" disabled>Right <span aria-hidden="true">›</span></button>
-            <button type="button" data-steer="-2" aria-label="Sharp right" disabled>Sharp <span aria-hidden="true">»</span></button>
-          </div>
-          <label class="guide-toggle"><input type="checkbox" id="path-guide" checked> Ground arrow</label>
-          <p class="steering-hint" id="steering-hint">Hold to turn<span class="steering-keys"> · <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> · add <kbd>Shift</kbd> for sharp turns</span></p>
-        </div>
-        <div class="speed-control" id="speed-control" hidden>
-          <label for="target-speed">Target forward speed</label>
-          <input type="range" id="target-speed" step="0.01" disabled>
-          <span id="target-speed-value" aria-hidden="true"></span>
-          <button type="button" data-pace="-1" title="Down arrow or S">↓ Slower</button>
-          <button type="button" data-pace="1" title="Up arrow or W">↑ Faster</button>
         </div>
       </div>
       <dialog class="viewer-dialog" id="viewer-dialog" aria-label="Full screen walking simulation"></dialog>

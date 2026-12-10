@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { compressedBuffer } from './simulation.js?v=11';
+import { compressedBuffer } from './simulation.js?v=12';
 import { BALL_RADIUS } from './ball.js?v=5';
 
 const byId = id => document.getElementById(id);
@@ -397,25 +397,23 @@ function connectSteering(send) {
   const viewer = byId('walking-viewer');
   const row = byId('steering-control');
   const buttons = [...row.querySelectorAll('[data-steer]')];
+  const sharpButton = byId('sharp-turn');
+  const guideToggle = byId('guide-toggle');
   const directions = { ArrowLeft: 1, KeyA: 1, ArrowRight: -1, KeyD: -1 };
   const inputs = new Map();
   let maximum = 0;
   let enabled = false;
   let last = 0;
   let shift = false;
+  let sharp = false;
 
   function update() {
-    let left = 0, right = 0;
-    for (const [key, input] of inputs) {
-      const strength = shift && Object.hasOwn(directions, key) ? 2*input : input;
-      left = Math.max(left, strength);
-      right = Math.max(right, -strength);
-    }
-    const turn = left === right ? 0 : left > right ? left : -right;
+    const direction = Math.sign([...new Set(inputs.values())].reduce((sum, input) => sum + input, 0));
+    const turn = (shift || sharp ? 2 : 1)*direction;
     if (turn === last) return;
     last = turn;
     send(Math.sign(turn)*rateFor(Math.abs(turn)));
-    for (const button of buttons) button.classList.toggle('steering-active', Number(button.dataset.steer) === turn);
+    for (const button of buttons) button.classList.toggle('steering-active', Number(button.dataset.steer) === direction);
   }
 
   function rateFor(strength) {
@@ -446,6 +444,11 @@ function connectSteering(send) {
   window.addEventListener('blur', clear);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
   viewer.addEventListener('focusout', event => { if (!viewer.contains(event.relatedTarget)) clear(); });
+  sharpButton.addEventListener('click', () => {
+    sharp = !sharp;
+    sharpButton.setAttribute('aria-pressed', String(sharp));
+    update();
+  });
   stage.addEventListener('pointerdown', event => {
     if (event.target instanceof HTMLCanvasElement) stage.focus({ preventScroll: true });
   });
@@ -472,13 +475,13 @@ function connectSteering(send) {
   }
   return { clear, setMaximum(value) {
     maximum = value;
-    row.hidden = !maximum;
-    for (const button of buttons) {
-      button.title = `${button.getAttribute('aria-label')} · ${Number(rateFor(Math.abs(Number(button.dataset.steer))).toFixed(1))}°/s`;
-    }
+    guideToggle.hidden = !maximum;
   }, enable(value) {
-    enabled = value && maximum > 0;
+    const available = value && maximum > 0;
+    if (enabled === available) return;
+    enabled = available;
     for (const button of buttons) button.disabled = !enabled;
+    sharpButton.disabled = !enabled;
     if (!enabled) clear();
   } };
 }
@@ -490,19 +493,24 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
   const push = byId('push');
   const throwButton = byId('throw-ball');
   const controls = [pause, reset, push, throwButton];
+  const driveControls = byId('drive-controls');
   const speedControl = byId('speed-control');
   const targetSpeed = byId('target-speed');
   const speedValue = byId('target-speed-value');
   const commandHud = byId('command-hud');
   const commandPace = byId('command-pace');
   const commandTurn = byId('command-turn');
-  const paceButtons = [...speedControl.querySelectorAll('[data-pace]')];
+  const paceButtons = [...driveControls.querySelectorAll('[data-pace]')];
   function showTarget(value) {
     const text = `${Number(value).toFixed(2)} m/s`;
     speedValue.textContent = text;
     commandPace.textContent = text;
     setGuide({ pace: Number(value) });
     targetSpeed.setAttribute('aria-valuetext', text);
+    for (const button of paceButtons) {
+      const bound = Number(button.dataset.pace) > 0 ? targetSpeed.max : targetSpeed.min;
+      button.disabled = Number(value) === Number(bound);
+    }
   }
   const startNote = byId('start-note');
   const loadingPanel = byId('load-progress');
@@ -520,6 +528,7 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
   let paused = false;
   let checkpoint;
   let backend;
+  let naturalSpeed;
   let lastStatus = 0;
   const steering = connectSteering(value => {
     worker?.postMessage({ type: 'target-turn', value });
@@ -532,6 +541,7 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
     note.textContent = message;
     for (const button of controls) button.disabled = true;
     targetSpeed.disabled = true;
+    driveControls.hidden = true;
     speedControl.hidden = true;
     steering.enable(false);
     steering.setMaximum(0);
@@ -557,7 +567,7 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
     phase('Preparing the download…');
     note.textContent = '';
     try {
-      worker = new Worker(new URL('physics-worker.js?v=12', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('physics-worker.js?v=13', import.meta.url), { type: 'module' });
     } catch (error) {
       fail(error.message);
       return;
@@ -586,6 +596,7 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
         status.textContent = 'Running on this device';
         loadingPanel.hidden = true;
         byId('start-panel').hidden = true;
+        driveControls.hidden = false;
         for (const button of controls) button.disabled = false;
         steering.setMaximum(data.turn?.maximum ?? 0);
         commandHud.hidden = !data.turn;
@@ -598,7 +609,8 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
         if (data.speed) {
           targetSpeed.min = data.speed.minimum;
           targetSpeed.max = data.speed.maximum;
-          targetSpeed.value = data.speed.natural;
+          naturalSpeed = data.speed.natural;
+          targetSpeed.value = naturalSpeed;
           showTarget(targetSpeed.value);
           targetSpeed.disabled = false;
           speedControl.hidden = false;
@@ -639,21 +651,27 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
   });
   reset.addEventListener('click', () => {
     steering.clear();
+    if (!targetSpeed.disabled) {
+      targetSpeed.value = naturalSpeed;
+      showTarget(naturalSpeed);
+      worker?.postMessage({ type: 'target-speed', value: naturalSpeed });
+    }
+    paused = false;
+    pause.textContent = 'Pause';
     worker?.postMessage({ type: 'reset' });
-    stage.focus({ preventScroll: true });
+    worker?.postMessage({ type: 'pause', paused });
   });
   push.addEventListener('click', () => worker?.postMessage({ type: 'push' }));
   throwButton.addEventListener('click', () => {
     throwButton.disabled = true;
     worker?.postMessage({ type: 'throw-ball' });
-    stage.focus({ preventScroll: true });
   });
   function sendSpeed() {
     showTarget(targetSpeed.value);
     worker?.postMessage({ type: 'target-speed', value: targetSpeed.valueAsNumber });
   }
   function changePace(direction) {
-    targetSpeed.stepUp(3*direction);
+    targetSpeed.stepUp(5*direction);
     sendSpeed();
   }
   targetSpeed.addEventListener('input', sendSpeed);
@@ -661,15 +679,18 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
     button.addEventListener('click', () => changePace(Number(button.dataset.pace)));
   }
   byId('walking-viewer').addEventListener('keydown', event => {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, textarea, [contenteditable]')) return;
-    if (event.code === 'KeyB' && !throwButton.disabled && !event.repeat) {
-      event.preventDefault();
-      throwButton.click();
-    }
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey
+        || event.target.closest('input, select, textarea, [contenteditable]')) return;
     const direction = { ArrowUp: 1, KeyW: 1, ArrowDown: -1, KeyS: -1 }[event.code];
     if (direction && !targetSpeed.disabled) {
       event.preventDefault();
       changePace(direction);
+    }
+    const action = event.code === 'KeyB' ? throwButton : event.code === 'KeyR' ? reset
+      : event.code === 'Space' && !event.target.closest('button, a') ? pause : null;
+    if (action && !action.disabled) {
+      event.preventDefault();
+      if (!event.repeat) action.click();
     }
   });
   ballToggle.addEventListener('change', () => worker?.postMessage({ type: 'ball-throws', enabled: ballToggle.checked }));

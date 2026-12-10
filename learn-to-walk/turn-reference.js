@@ -5,9 +5,10 @@ export function yawOf([, , , w, x, y, z]) {
 }
 
 export class TurnReference {
-  constructor(config, preview) {
+  constructor(config, preview, stanceBlendSpeed) {
     this.config = config;
     this.preview = preview;
+    this.stanceBlendSpeed = stanceBlendSpeed;
     this.reset();
   }
 
@@ -21,8 +22,13 @@ export class TurnReference {
     this.target = Math.fround(Math.max(-maximum, Math.min(maximum, degrees))*radians);
   }
 
-  advance(dt, [dx, dy]) {
-    const [rate, angle] = this.preview(this.rate, this.target, dt, this.config.acceleration);
+  previewTurn(seconds, speed) {
+    const scale = this.stanceBlendSpeed ? Math.min(speed/this.stanceBlendSpeed, 1) : 1;
+    return this.preview(this.rate, scale*this.target, seconds, this.config.acceleration);
+  }
+
+  advance(dt, [dx, dy], speed) {
+    const [rate, angle] = this.previewTurn(dt, speed);
     const mid = this.yaw + angle/2;
     this.offsetX = Math.fround(this.offsetX + Math.cos(mid)*dx - Math.sin(mid)*dy - dx);
     this.offsetY = Math.fround(this.offsetY + Math.sin(mid)*dx + Math.cos(mid)*dy - dy);
@@ -30,8 +36,8 @@ export class TurnReference {
     this.rate = Math.fround(rate);
   }
 
-  apply(reference, [xNow, yNow], ahead) {
-    const [rate, angle] = this.preview(this.rate, this.target, ahead, this.config.acceleration);
+  apply(reference, [xNow, yNow], ahead, speed) {
+    const [rate, angle] = this.previewTurn(ahead, speed);
     const yaw = this.yaw + angle;
     if (yaw === 0 && rate === 0 && this.offsetX === 0 && this.offsetY === 0) return;
     const { qpos, qvel, site_xpos: sites, site_xmat: matrices, subtree_com: com, cvel } = reference;

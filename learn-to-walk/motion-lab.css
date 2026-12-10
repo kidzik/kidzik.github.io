@@ -47,41 +47,42 @@ body:has(.viewer-dialog[open]) { overflow: hidden; }
 :is(.viewer:fullscreen, .viewer-dialog .viewer) .toolbar { padding-bottom: max(9px, env(safe-area-inset-bottom)); }
 #full-screen { margin-left: auto; white-space: nowrap; }
 
-.stage-controls { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
-.stage-controls button, .replay-transport button { background: #272b32; border-color: #555c66; color: #f8f5ee; }
-.stage-controls button.push:not(:disabled) { border-color: #b38a78; }
-.stage:has(.start:not([hidden])) .stage-controls { visibility: hidden; }
+.replay-transport button { background: #272b32; border-color: #555c66; color: #f8f5ee; }
 .stage :focus-visible, .replay-stage :focus-visible { outline-color: #efcfb5; }
 .toolbar, .under-viewer { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .toolbar { padding: 9px 12px; }
-.steering-control { display: flex; align-items: center; gap: 5px 15px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid #454d53; background: #23282e; color: #edf1ed; font-size: .82rem; }
-.steering-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.steering-control button { min-height: 36px; padding: 3px 8px; background: #30383e; border-color: #58666c; color: #edf1ed; touch-action: none; user-select: none; white-space: nowrap; }
-.steering-control button span { color: #a7dfc6; font-size: 1rem; }
-.steering-control button.steering-active { background: #39715d; border-color: #a7dfc6; }
+.drive-controls { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 24px; align-items: center; padding: 12px; border-top: 1px solid #454d53; background: #23282e; color: #edf1ed; }
+.drive-controls[hidden], .speed-control[hidden], #guide-toggle[hidden] { display: none; }
+.drive-movement { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.drive-pad { display: grid; grid-template-columns: repeat(3, minmax(55px, auto)); gap: 4px; }
+.drive-pad [data-pace="1"] { grid-column: 2; }
+.drive-pad [data-steer="1"] { grid-column: 1; }
+.drive-pad [data-steer] { touch-action: none; user-select: none; }
+.drive-pad button span { color: #a7dfc6; font-size: 1.08rem; }
+.drive-controls button { min-height: 44px; padding: 4px 8px; border-color: #627177; background: #30383e; color: #edf1ed; white-space: nowrap; }
+.drive-controls button:focus-visible { outline: 2px solid #e9c2a5; outline-offset: 2px; }
+.drive-controls button.steering-active, .drive-controls button:active:not(:disabled),
+.drive-controls button[aria-pressed="true"] { background: #39715d; border-color: #a7dfc6; }
+.drive-tools { display: grid; justify-items: start; justify-self: end; gap: 5px; width: min(100%, 350px); }
+.drive-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+#throw-ball { background: #efcfb5; border-color: #efcfb5; color: #2f221b; font-weight: 650; }
+.drive-hint { grid-column: 1 / -1; margin: 0; color: #d2dbd7; font-size: .76rem; }
+.drive-hint kbd { padding: 0 3px; border: 1px solid #627177; border-radius: 3px; font: inherit; }
 #follow-view[aria-pressed="true"] { background: #f1ddcf; border-color: #b47765; }
-.guide-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; margin-left: auto; white-space: nowrap; }
-.guide-toggle input { accent-color: #a7dfc6; }
-.steering-hint { width: 100%; margin: 0; color: #d2dbd7; font-size: .76rem; }
-.steering-hint kbd { padding: 0 3px; border: 1px solid #58666c; border-radius: 3px; font: inherit; }
-@media (pointer: coarse) {
-  .steering-control button { min-height: 44px; }
-  .steering-keys { display: none; }
-}
-@media (max-width: 470px) {
-  .steering-buttons { width: 100%; }
-  .guide-toggle { margin-left: 0; }
-  .steering-hint { width: auto; }
-}
 .view-controls, .display-controls, .legend { display: flex; align-items: center; gap: 6px; }
 .display-controls { flex-wrap: wrap; gap: 6px 14px; font-size: .82rem; }
 .display-controls label { display: flex; align-items: center; gap: 4px; }
-.speed-control { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 12px 9px; border-top: 1px solid var(--line); font-size: .82rem; }
-.speed-control input { flex: 1 1 120px; max-width: 280px; min-height: 28px; margin: 0; cursor: pointer; }
-.speed-control span { min-width: 8ch; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.speed-control button { min-height: 34px; }
-:is(.viewer:fullscreen, .viewer-dialog .viewer) .speed-control { padding-bottom: max(9px, env(safe-area-inset-bottom)); }
-:is(.viewer:fullscreen, .viewer-dialog .viewer):has(.speed-control:not([hidden])) .toolbar { padding-bottom: 9px; }
+.speed-control { display: grid; grid-template-columns: auto minmax(52px, 1fr) auto; width: 100%; align-items: center; gap: 8px; font-size: .77rem; }
+.speed-control input { width: 100%; min-height: 30px; margin: 0; accent-color: #a7dfc6; cursor: pointer; }
+.speed-control output { min-width: 8ch; text-align: right; color: #e3fff0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (pointer: coarse) { .drive-shortcuts { display: none; } }
+@media (max-width: 580px) {
+  .drive-controls { grid-template-columns: 1fr; gap: 7px; }
+  .drive-movement { flex-wrap: nowrap; justify-content: space-between; }
+  .drive-tools { justify-self: stretch; width: auto; }
+  .drive-actions { width: 100%; }
+  .drive-actions button { flex: 1; }
+}
 .under-viewer, .small-note, figcaption { color: var(--muted); font-size: .82rem; }
 .under-viewer p { margin: 7px 0; }
 .legend span { width: 56px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #d1a39c, #bd6157, #cc261f, #990609); }

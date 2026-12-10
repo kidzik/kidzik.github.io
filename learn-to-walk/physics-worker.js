@@ -1,4 +1,4 @@
-import { WalkingSimulation } from './simulation.js?v=11';
+import { WalkingSimulation } from './simulation.js?v=12';
 
 let simulation;
 let loading = false;
