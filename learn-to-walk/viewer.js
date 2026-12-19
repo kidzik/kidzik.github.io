@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { compressedBuffer } from './simulation.js?v=12';
+import { compressedBuffer } from './simulation.js?v=13';
 import { BALL_RADIUS } from './ball.js?v=5';
 
 const byId = id => document.getElementById(id);
@@ -567,7 +567,7 @@ function connect({ setSnapshot, setGuide, setGuideAvailable, enableFollow }) {
     phase('Preparing the download…');
     note.textContent = '';
     try {
-      worker = new Worker(new URL('physics-worker.js?v=13', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('physics-worker.js?v=14', import.meta.url), { type: 'module' });
     } catch (error) {
       fail(error.message);
       return;

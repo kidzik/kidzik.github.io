@@ -92,8 +92,10 @@ function speedPreview(speed, target, seconds, acceleration, round = Number) {
   const difference = Math.fround(target-speed);
   const slope = Math.fround(acceleration);
   const duration = round(seconds);
-  const ramp = Math.min(duration, Math.fround(Math.abs(difference)/slope));
-  const endSpeed = round(speed + round(Math.sign(difference)*slope*ramp));
+  const timeToTarget = Math.fround(Math.abs(difference)/slope);
+  const ramp = Math.min(duration, timeToTarget);
+  // Rounding past zero would make the fractional powers in the gait clock undefined.
+  const endSpeed = duration >= timeToTarget ? target : round(speed + round(Math.sign(difference)*slope*ramp));
   const rampDistance = round(round(round(speed + endSpeed)*.5)*ramp);
   const settledDistance = round(target*round(duration-ramp));
   return [endSpeed, round(rampDistance + settledDistance)];
